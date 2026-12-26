@@ -1,0 +1,58 @@
+// Merge this function and these match blocks into
+// match /databases/{database}/documents in the existing Firestore rules.
+// Keep existing rules for votes and other collections.
+function signedIn() {
+  return request.auth != null;
+}
+
+function suggestionVotePath(uid, suggestionId) {
+  return /databases/$(database)/documents/suggest_votes/$(uid + "_" + suggestionId);
+}
+
+match /suggestions/{suggestionId} {
+  allow get, list: if signedIn() && resource.data.public == true;
+
+  allow create: if signedIn()
+    && request.resource.data.keys().hasOnly([
+      "name", "kick", "reason", "votes", "uid", "public", "time"
+    ])
+    && request.resource.data.keys().hasAll([
+      "name", "kick", "reason", "votes", "uid", "public", "time"
+    ])
+    && request.resource.data.uid == request.auth.uid
+    && request.resource.data.public == true
+    && request.resource.data.name is string
+    && request.resource.data.name.size() > 0
+    && request.resource.data.name.size() <= 80
+    && request.resource.data.kick is string
+    && request.resource.data.kick.size() <= 200
+    && request.resource.data.reason is string
+    && request.resource.data.reason.size() <= 500
+    && request.resource.data.votes == 0
+    && request.resource.data.time is int;
+
+  allow update: if signedIn()
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["votes"])
+    && request.resource.data.votes == resource.data.votes + 1
+    && !exists(suggestionVotePath(request.auth.uid, suggestionId))
+    && existsAfter(suggestionVotePath(request.auth.uid, suggestionId))
+    && getAfter(suggestionVotePath(request.auth.uid, suggestionId)).data.uid == request.auth.uid
+    && getAfter(suggestionVotePath(request.auth.uid, suggestionId)).data.suggestionId == suggestionId;
+
+  allow delete: if false;
+}
+
+match /suggest_votes/{voteId} {
+  allow get: if signedIn() && voteId.matches(request.auth.uid + "_.*");
+  allow list: if false;
+
+  allow create: if signedIn()
+    && request.resource.data.keys().hasOnly(["uid", "suggestionId", "time"])
+    && request.resource.data.keys().hasAll(["uid", "suggestionId", "time"])
+    && request.resource.data.uid == request.auth.uid
+    && request.resource.data.suggestionId is string
+    && voteId == request.auth.uid + "_" + request.resource.data.suggestionId
+    && request.resource.data.time is int;
+
+  allow update, delete: if false;
+}
